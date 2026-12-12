@@ -1,0 +1,51 @@
+rules_version = '2';
+
+// Plenty security rules.
+// - Anyone signed in can look up a pantry by its 6-digit code.
+// - Only members of a pantry can see or change its stock.
+// - Volunteers can only ADD stock. Lowering counts and deleting items is admin-only.
+// - Stock rows must have a valid name, category and a whole, non-negative quantity.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function memberPath(p) { return /databases/$(database)/documents/pantries/$(p)/members/$(request.auth.uid); }
+    function isMember(p) { return signedIn() && exists(memberPath(p)); }
+    function isAdmin(p) { return isMember(p) && get(memberPath(p)).data.role == 'admin'; }
+
+    match /pantries/{p} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['name', 'address', 'code', 'ownerId', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.code is string;
+      allow update, delete: if isAdmin(p);
+
+      match /members/{uid} {
+        allow read: if (signedIn() && uid == request.auth.uid) || isAdmin(p);
+        // You can only add yourself, as a volunteer, or as admin if you own the pantry
+        allow create: if signedIn() && uid == request.auth.uid && (
+          request.resource.data.role == 'volunteer' ||
+          (request.resource.data.role == 'admin'
+            && get(/databases/$(database)/documents/pantries/$(p)).data.ownerId == request.auth.uid)
+        );
+        allow update, delete: if isAdmin(p);
+      }
+
+      match /stock/{item} {
+        function validItem() {
+          let d = request.resource.data;
+          return d.name is string && d.name.size() > 0
+            && d.category in ['canned', 'grain', 'baby', 'produce', 'hygiene', 'other']
+            && d.quantity is int && d.quantity >= 0;
+        }
+        allow read: if isMember(p);
+        allow create: if isMember(p) && validItem();
+        allow update: if isMember(p) && validItem()
+          && (isAdmin(p) || request.resource.data.quantity >= resource.data.quantity);
+        allow delete: if isAdmin(p);
+      }
+    }
+  }
+}

@@ -1,57 +1,56 @@
 # Plenty
 
-A free web app that helps small food pantries track donations without spreadsheets. Volunteers snap a photo of a donation box, Gemini reads every item in it, and the volunteer reviews the list before it's added to the pantry's live inventory.
+A free web app that helps small food pantries track donations without spreadsheets. Volunteers snap a photo of a donation box, Gemini reads every item in it, and the volunteer reviews the list before it goes into the pantry's live inventory. A planning agent checks stock on its own, flags what's running low and drafts donation requests.
 
 Built for Google's **#BuildHybridAI** hackathon.
 
-## What it does
+## Features
 
-- **Snap-and-tag donation logging:** take a photo and Gemini vision returns a structured list of items, each with name, brand and size, category and quantity. The prompt forces JSON-only output so the response can be parsed straight into inventory.
-- **Review before saving:** volunteers can fix a name, change a count or remove an item before anything is written.
-- **Fast, reliable uploads:** photos are resized in the browser to 1024px JPEGs before upload, and the AI call retries with backoff, which removed the timeouts we hit with full-size phone photos.
-- **Live inventory:** each pantry keeps its stock in Firestore, and counts use atomic increments so two volunteers logging at once never overwrite each other.
-- **Low-stock detection:** per-category thresholds flag items that are running out, so pantry staff know what to ask donors for.
-- **Simple pantry login:** each pantry gets a 6-digit code, and volunteers join with that code through Firebase anonymous auth, with no accounts or passwords for volunteers to manage.
+- **Hybrid on-device / cloud AI:** uses Firebase AI Logic in `PREFER_ON_DEVICE` mode, so Gemini Nano runs on the volunteer's device when the browser supports it and falls back to Gemini in the cloud when it doesn't. Client notes stay on the device whenever possible.
+- **Snap-and-tag donation logging:** a photo becomes structured inventory rows (name, brand and size, category, quantity). A constrained JSON-only prompt plus a parser that cleans and validates every row keeps bad output out of the database. Photos are resized in the browser to 1024px JPEGs, and AI calls retry with backoff.
+- **Planning agent with tool calling:** Gemini decides which tools to call (`check_inventory`, `find_low_stock`, `draft_donation_request`), the app runs them against live stock and sends the results back, and the loop repeats until the model answers. The UI shows which tools it used.
+- **Ask your inventory (RAG):** volunteer questions are answered using only the pantry's live stock as context, and the model says it doesn't know when the stock doesn't answer it.
+- **Spanish-to-English intake translation**, on-device when possible.
+- **Multi-pantry Firestore data model:** each pantry has a 6-digit join code, a members list with roles, and a stock collection. Counts change with atomic `increment()` updates, so two volunteers logging at once never overwrite each other.
+- **Role-based security rules:** anyone can join as a volunteer, but only admins can lower counts or delete items, counts can never go negative, and only real categories are accepted. App Check blocks calls that don't come from the app.
 
 ## Tech stack
 
 | Layer | Tools |
 | --- | --- |
-| Frontend | Next.js, React, TypeScript, Tailwind CSS |
-| AI | Gemini via Firebase AI Logic |
-| Backend | Firebase: Firestore, Auth, App Check |
+| Frontend | Next.js (static export), React, TypeScript, Tailwind CSS |
+| AI | Gemini via Firebase AI Logic (hybrid on-device + cloud), function calling |
+| Backend | Firebase: Firestore, Anonymous Auth, App Check, Hosting |
+| Testing | Vitest (unit tests), Firestore emulator + `@firebase/rules-unit-testing` (security rules) |
+| CI/CD | GitHub Actions: lint, tests, rules tests, build, then deploy to Firebase Hosting from `main` |
 
 ## Project structure
 
 ```
-app/page.tsx     join a pantry, snap a donation, review and save items
-lib/snap.ts      image resizing, retry logic and the Gemini snap-and-tag call
-lib/pantry.ts    pantry codes, stock updates and low-stock detection
-lib/firebase.ts  Firebase, App Check and Gemini model setup
+app/page.tsx         join/create a pantry, then Snap, Stock, Ask, Plan and Translate tabs
+lib/inventory.ts     pure helpers: parse model output, low-stock rules, stock formatting, donation drafts
+lib/tools.ts         the agent's tools and the tool-calling loop (pure, unit tested)
+lib/assistant.ts     Gemini calls: translation, inventory Q&A, planning agent
+lib/snap.ts          image resizing and the snap-and-tag call
+lib/pantry.ts        Firestore: pantries, roles, atomic stock updates
+lib/firebase.ts      Firebase, App Check, hybrid model and agent model setup
+firestore.rules      role-based security rules
+tests/               Vitest unit tests + security rules tests
+.github/workflows/   CI/CD pipeline
 ```
 
 ## Running it locally
 
 1. Create a Firebase project with Firestore, Anonymous Auth, App Check and Firebase AI Logic turned on.
-2. Copy your web config into `.env.local`:
-   ```
-   NEXT_PUBLIC_FIREBASE_API_KEY=...
-   NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=...
-   NEXT_PUBLIC_FIREBASE_PROJECT_ID=...
-   NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=...
-   NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=...
-   NEXT_PUBLIC_FIREBASE_APP_ID=...
-   ```
+2. Copy `.env.example` to `.env.local` and fill in your web config.
 3. Run:
    ```bash
    npm install
-   npm run dev
+   npm run dev        # http://localhost:3000
+   npm test           # unit tests
+   npm run test:rules # security rules tests (needs Java for the Firestore emulator)
    ```
-   Then open http://localhost:3000.
 
-## Roadmap
+## Deploying
 
-- On-device inference with cloud fallback, so client data stays on the volunteer's phone
-- Spanish-to-English intake translation
-- An AI agent that checks stock, flags low items and drafts donation requests
-- Firestore security rules with admin and volunteer roles, Vitest tests and GitHub Actions CI/CD
+Pushing to `main` runs the full pipeline. If every check passes, GitHub Actions deploys the static build to Firebase Hosting. The workflow needs these repository secrets: the `NEXT_PUBLIC_FIREBASE_*` values, `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` and `FIREBASE_SERVICE_ACCOUNT`.
