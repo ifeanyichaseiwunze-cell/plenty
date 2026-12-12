@@ -1,36 +1,57 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Plenty
 
-## Getting Started
+A free web app that helps small food pantries track donations without spreadsheets. Volunteers snap a photo of a donation box, Gemini reads every item in it, and the volunteer reviews the list before it's added to the pantry's live inventory.
 
-First, run the development server:
+Built for Google's **#BuildHybridAI** hackathon.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## What it does
+
+- **Snap-and-tag donation logging:** take a photo and Gemini vision returns a structured list of items, each with name, brand and size, category and quantity. The prompt forces JSON-only output so the response can be parsed straight into inventory.
+- **Review before saving:** volunteers can fix a name, change a count or remove an item before anything is written.
+- **Fast, reliable uploads:** photos are resized in the browser to 1024px JPEGs before upload, and the AI call retries with backoff, which removed the timeouts we hit with full-size phone photos.
+- **Live inventory:** each pantry keeps its stock in Firestore, and counts use atomic increments so two volunteers logging at once never overwrite each other.
+- **Low-stock detection:** per-category thresholds flag items that are running out, so pantry staff know what to ask donors for.
+- **Simple pantry login:** each pantry gets a 6-digit code, and volunteers join with that code through Firebase anonymous auth, with no accounts or passwords for volunteers to manage.
+
+## Tech stack
+
+| Layer | Tools |
+| --- | --- |
+| Frontend | Next.js, React, TypeScript, Tailwind CSS |
+| AI | Gemini via Firebase AI Logic |
+| Backend | Firebase: Firestore, Auth, App Check |
+
+## Project structure
+
+```
+app/page.tsx     join a pantry, snap a donation, review and save items
+lib/snap.ts      image resizing, retry logic and the Gemini snap-and-tag call
+lib/pantry.ts    pantry codes, stock updates and low-stock detection
+lib/firebase.ts  Firebase, App Check and Gemini model setup
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Running it locally
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Create a Firebase project with Firestore, Anonymous Auth, App Check and Firebase AI Logic turned on.
+2. Copy your web config into `.env.local`:
+   ```
+   NEXT_PUBLIC_FIREBASE_API_KEY=...
+   NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=...
+   NEXT_PUBLIC_FIREBASE_PROJECT_ID=...
+   NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=...
+   NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=...
+   NEXT_PUBLIC_FIREBASE_APP_ID=...
+   ```
+3. Run:
+   ```bash
+   npm install
+   npm run dev
+   ```
+   Then open http://localhost:3000.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Roadmap
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- On-device inference with cloud fallback, so client data stays on the volunteer's phone
+- Spanish-to-English intake translation
+- An AI agent that checks stock, flags low items and drafts donation requests
+- Firestore security rules with admin and volunteer roles, Vitest tests and GitHub Actions CI/CD
