@@ -1,56 +1,81 @@
 # Plenty
 
-A free web app that helps small food pantries track donations without spreadsheets. Volunteers snap a photo of a donation box, Gemini reads every item in it, and the volunteer reviews the list before it goes into the pantry's live inventory. A planning agent checks stock on its own, flags what's running low and drafts donation requests.
+**Snap a photo of a donation box and it's in your food pantry's inventory.**
 
-Built for Google's **#BuildHybridAI** hackathon.
+A free web app for small food pantries. Volunteers take one photo of what came in, Gemini reads every item, and a planning assistant tells you what you're running low on and writes the donation request for you.
 
-## Features
+## Why I built it
 
-- **Hybrid on-device / cloud AI:** uses Firebase AI Logic in `PREFER_ON_DEVICE` mode, so Gemini Nano runs on the volunteer's device when the browser supports it and falls back to Gemini in the cloud when it doesn't. Client notes stay on the device whenever possible.
-- **Snap-and-tag donation logging:** a photo becomes structured inventory rows (name, brand and size, category, quantity). A constrained JSON-only prompt plus a parser that cleans and validates every row keeps bad output out of the database. Photos are resized in the browser to 1024px JPEGs, and AI calls retry with backoff.
-- **Planning agent with tool calling:** Gemini decides which tools to call (`check_inventory`, `find_low_stock`, `draft_donation_request`), the app runs them against live stock and sends the results back, and the loop repeats until the model answers. The UI shows which tools it used.
-- **Ask your inventory (RAG):** volunteer questions are answered using only the pantry's live stock as context, and the model says it doesn't know when the stock doesn't answer it.
-- **Spanish-to-English intake translation**, on-device when possible.
-- **Multi-pantry Firestore data model:** each pantry has a 6-digit join code, a members list with roles, and a stock collection. Counts change with atomic `increment()` updates, so two volunteers logging at once never overwrite each other.
-- **Role-based security rules:** anyone can join as a volunteer, but only admins can lower counts or delete items, counts can never go negative, and only real categories are accepted. App Check blocks calls that don't come from the app.
+I reached out to food pantries around me in Wylie, Rockwall and Rowlett, TX, and the same thing kept coming up: small pantries are run by volunteers, and keeping track of what's on the shelves is slow, manual work. Somebody has to count every can, write it down, and then figure out what to ask donors for.
 
-## Tech stack
+So I wanted to make logging a donation take one photo instead of ten minutes of typing. I started Plenty for Google's #BuildHybridAI hackathon, hit a bug right before the deadline and missed the submission, then kept going and finished it after.
 
-| Layer | Tools |
-| --- | --- |
-| Frontend | Next.js (static export), React, TypeScript, Tailwind CSS |
-| AI | Gemini via Firebase AI Logic (hybrid on-device + cloud), function calling |
-| Backend | Firebase: Firestore, Anonymous Auth, App Check, Hosting |
-| Testing | Vitest (unit tests), Firestore emulator + `@firebase/rules-unit-testing` (security rules) |
-| CI/CD | GitHub Actions: lint, tests, rules tests, build, then deploy to Firebase Hosting from `main` |
+## What it does
 
-## Project structure
+- **📷 Snap-and-tag:** take a photo of a donation and Gemini turns it into a list: item, brand and size, category and how many. You check it, fix anything it got wrong, and save.
+- **📦 Live stock:** every pantry has its own inventory. Anything running low shows up in red.
+- **🗓️ Planning assistant:** ask something like "plan Saturday's distribution" and the AI checks the inventory on its own, finds what's low and drafts a message to donors. It shows you which tools it used, so you can see it didn't just make things up.
+- **💬 Ask the shelves:** "do we have anything for babies?" gets answered from your real stock only. If the stock doesn't answer it, it says it doesn't know.
+- **🌎 Spanish to English:** paste a Spanish intake note and get it in English.
+- **🔑 No accounts:** a pantry gets a 6-digit code. Volunteers type it in and they're in.
 
-```
-app/page.tsx         join/create a pantry, then Snap, Stock, Ask, Plan and Translate tabs
-lib/inventory.ts     pure helpers: parse model output, low-stock rules, stock formatting, donation drafts
-lib/tools.ts         the agent's tools and the tool-calling loop (pure, unit tested)
-lib/assistant.ts     Gemini calls: translation, inventory Q&A, planning agent
-lib/snap.ts          image resizing and the snap-and-tag call
-lib/pantry.ts        Firestore: pantries, roles, atomic stock updates
-lib/firebase.ts      Firebase, App Check, hybrid model and agent model setup
-firestore.rules      role-based security rules
-tests/               Vitest unit tests + security rules tests
-.github/workflows/   CI/CD pipeline
+## How it works
+
+```mermaid
+flowchart LR
+    A[Volunteer snaps a photo] --> B[Shrink to 1024px in the browser]
+    B --> C{Gemini Nano on this device?}
+    C -->|yes| D[Run on the phone]
+    C -->|no| E[Gemini in the cloud]
+    D --> F[JSON list of items]
+    E --> F
+    F --> G[Volunteer reviews it]
+    G --> H[(Firestore stock)]
+    H --> I[Planning agent + Ask tab]
 ```
 
-## Running it locally
+**The AI runs on your device when it can.** I used Firebase AI Logic in hybrid mode. If the browser supports Gemini Nano, the model runs right on the volunteer's phone or laptop, so intake notes about clients never leave the device. If it doesn't, it falls back to Gemini in the cloud automatically.
 
-1. Create a Firebase project with Firestore, Anonymous Auth, App Check and Firebase AI Logic turned on.
-2. Copy `.env.example` to `.env.local` and fill in your web config.
+**The planning assistant is an agent, not one prompt.** I gave Gemini three tools: check inventory, find low stock and draft a donation request. The model decides which ones to call, my code runs them against the real stock and sends the results back, and it keeps going until it has an answer. I capped it at 5 steps so it can't loop forever.
+
+**I don't trust the model's output blindly.** The prompt forces it to reply with JSON only, but models still slip sometimes, so every row goes through a parser that strips extra formatting, drops rows with no name, fixes made-up categories and turns bad counts into 1. Then a person still reviews it before it's saved.
+
+## Decisions I made
+
+- **Review before saving.** AI vision is good, not perfect. A volunteer fixing one wrong count is way better than bad numbers in the inventory.
+- **Atomic stock updates.** Counts change with Firestore's `increment()`, so if two volunteers log donations at the same time, neither one overwrites the other.
+- **Volunteers can only add.** In the security rules, volunteers can add stock, but only pantry admins can hand items out, lower counts or delete anything. Counts can never go below zero, and the database rejects categories that don't exist. App Check blocks requests that don't come from the app.
+- **Shrinking photos in the browser.** Full-size phone photos kept timing out, so I resize them to 1024px JPEGs before upload and retry failed AI calls with a growing wait.
+
+## What I used
+
+- **Frontend:** Next.js, React, TypeScript, Tailwind CSS
+- **AI:** Gemini through Firebase AI Logic (hybrid on-device + cloud), function calling
+- **Backend:** Firebase (Firestore, Anonymous Auth, App Check, Hosting)
+- **Testing:** Vitest for the logic and the agent loop, plus the Firestore emulator to test the security rules
+- **CI/CD:** GitHub Actions runs lint, tests, security rules tests and the build on every push, then deploys to Firebase Hosting from `main`
+
+## Tests
+
+The agent loop is tested with a fake model, so I can check it runs the right tools in the right order without calling Gemini. The security rules tests prove a volunteer can't lower counts, delete stock or make themselves an admin.
+
+```bash
+npm test            # unit tests
+npm run test:rules  # security rules tests (starts the Firestore emulator, needs Java)
+```
+
+## Run it yourself
+
+1. Make a Firebase project and turn on Firestore, Anonymous Auth, App Check and Firebase AI Logic.
+2. Copy `.env.example` to `.env.local` and paste in your Firebase web config.
 3. Run:
    ```bash
    npm install
-   npm run dev        # http://localhost:3000
-   npm test           # unit tests
-   npm run test:rules # security rules tests (needs Java for the Firestore emulator)
+   npm run dev   # http://localhost:3000
    ```
 
-## Deploying
+## What I learned
 
-Pushing to `main` runs the full pipeline. If every check passes, GitHub Actions deploys the static build to Firebase Hosting. The workflow needs these repository secrets: the `NEXT_PUBLIC_FIREBASE_*` values, `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` and `FIREBASE_SERVICE_ACCOUNT`.
+- How to let a model call tools in a loop, and how to test that loop without paying for API calls.
+- Security rules are where the real permissions live. Hiding a button in the UI doesn't stop anyone.
+- Plan for the model being wrong: validate its output and keep a person in the loop for anything that changes data.
